@@ -5,7 +5,7 @@ Mengonfigurasi folder android/ hasil `npx cap add android` secara otomatis:
 2. Memodifikasi android/app/build.gradle (minSdk 26, arm64-v8a, CMake target othellosis_jni, useLegacyPackaging=false).
 3. Menyesuaikan android/variables.gradle (minSdkVersion = 26) & android/gradle.properties (heap 4 GB).
 4. Menyalin NOTICE.txt & SENSEI_APACHE_LICENSE.txt ke android/app/src/main/assets/.
-5. Menyalin file dari folder assets-offline/ (jika user menaruh evals/book di sana) ke android/app/src/main/assets/sensei/.
+5. Menyalin file dari folder assets-offline/ (jika ada) dan aset asli borassi/othello-sensei ke android/app/src/main/assets/sensei/.
 6. Opsional: menghapus izin INTERNET dari AndroidManifest.xml untuk mode offline ketat.
 """
 
@@ -199,19 +199,54 @@ def copy_java_sources():
 
 def copy_offline_assets():
     os.makedirs(SENSEI_ASSETS_DIR, exist_ok=True)
-    copied = []
+    copied_manual = []
     if os.path.isdir(OFFLINE_SRC_DIR):
         for root, _, filenames in os.walk(OFFLINE_SRC_DIR):
             for fn in filenames:
-                if fn.lower().startswith("taruh_file_") or fn.lower().endswith(".md"):
+                if fn.lower().startswith("taruh_file_") or fn.lower().endswith(".md") or fn == ".keep":
                     continue
                 src = os.path.join(root, fn)
                 rel = os.path.relpath(src, OFFLINE_SRC_DIR)
                 dst = os.path.join(SENSEI_ASSETS_DIR, rel)
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copy2(src, dst)
-                copied.append(rel)
-    print(f"[OK] Aset offline disalin dari assets-offline/: {len(copied)} file")
+                copied_manual.append(rel)
+    print(f"[OK] Aset manual disalin dari assets-offline/: {len(copied_manual)} file")
+
+    # Salin otomatis aset asli hasil clone borassi/othello-sensei
+    sensei_assets_src = os.path.join(ROOT, "native", "othello-sensei", "assets")
+    copied_auto = 0
+
+    eval_src = os.path.join(sensei_assets_src, "pattern_evaluator.dat")
+    eval_dst = os.path.join(SENSEI_ASSETS_DIR, "pattern_evaluator.dat")
+    if os.path.isfile(eval_src) and not os.path.exists(eval_dst):
+        shutil.copy2(eval_src, eval_dst)
+        copied_auto += 1
+        print("[OK] Otomatis disalin: pattern_evaluator.dat -> assets/sensei/")
+
+    thor_src_dir = os.path.join(sensei_assets_src, "archive", "Thor")
+    thor_dst_dir = os.path.join(SENSEI_ASSETS_DIR, "thor")  # huruf kecil agar cocok dengan plugin Java
+    if os.path.isdir(thor_src_dir):
+        os.makedirs(thor_dst_dir, exist_ok=True)
+        for fn in sorted(os.listdir(thor_src_dir)):
+            if fn.lower().endswith(".wtb"):
+                src = os.path.join(thor_src_dir, fn)
+                dst = os.path.join(thor_dst_dir, fn)
+                if os.path.isfile(src) and not os.path.exists(dst):
+                    shutil.copy2(src, dst)
+                    copied_auto += 1
+        print("[OK] Otomatis disalin database WTHOR -> assets/sensei/thor/")
+
+    canon_src = os.path.join(sensei_assets_src, "archive", "sequence_canonicalizer.bin")
+    canon_dst = os.path.join(SENSEI_ASSETS_DIR, "archive", "sequence_canonicalizer.bin")
+    if os.path.isfile(canon_src) and not os.path.exists(canon_dst):
+        os.makedirs(os.path.dirname(canon_dst), exist_ok=True)
+        shutil.copy2(canon_src, canon_dst)
+        copied_auto += 1
+        print("[OK] Otomatis disalin: sequence_canonicalizer.bin -> assets/sensei/archive/")
+
+    print(f"[OK] Total aset otomatis dari borassi/othello-sensei: {copied_auto} file")
+
     for name in ("NOTICE.txt", "SENSEI_APACHE_LICENSE.txt"):
         src = os.path.join(ROOT, name)
         if os.path.exists(src):
