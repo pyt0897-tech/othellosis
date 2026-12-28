@@ -421,6 +421,15 @@ public class OthellosisSenseiPlugin extends Plugin {
                     : findFirstDataFile(baseDir, "book", true);
 
                 String evalsPath = (evalsFile != null && evalsFile.exists()) ? evalsFile.getAbsolutePath() : "";
+                File fallbackBookDir = new File(baseDir, "book");
+                if (!fallbackBookDir.exists()) fallbackBookDir.mkdirs();
+                File fallbackBookFile = new File(fallbackBookDir, "empty.bk");
+                if (bookFile == null || !bookFile.exists()) {
+                    if (!fallbackBookFile.exists()) {
+                        try { fallbackBookFile.createNewFile(); } catch (IOException ignored) {}
+                    }
+                    bookFile = fallbackBookFile;
+                }
                 String bookPath = (bookFile != null && bookFile.exists()) ? bookFile.getAbsolutePath() : "";
                 // WTHOR dinonaktifkan sementara untuk mengisolasi error Evaluate (code: 2)
                 String thorPath = "";
@@ -455,8 +464,9 @@ public class OthellosisSenseiPlugin extends Plugin {
 
                 int requestedThreads = call.getInt("nThreads", 2);
                 int defaultThreads = Math.max(1, Math.min(4, requestedThreads));
-                boolean useBookReq = Boolean.TRUE.equals(call.getBoolean("useBook", !bookPath.isEmpty()));
-                boolean useBook = useBookReq && !bookPath.isEmpty();
+                boolean hasRealBook = !bookPath.isEmpty() && !bookPath.endsWith("empty.bk");
+                boolean useBookReq = Boolean.TRUE.equals(call.getBoolean("useBook", hasRealBook));
+                boolean useBook = useBookReq && hasRealBook;
 
                 nativeSetEvaluateParams(
                     -64, 64, "0",
