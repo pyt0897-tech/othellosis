@@ -1,0 +1,101 @@
+name: Build OTHELLOSIS Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      hash_bits:
+        description: "Memori HashMap Android (22 = ~128 MiB disarankan, 23 = ~256 MiB)"
+        required: false
+        default: "22"
+        type: choice
+        options:
+          - "22"
+          - "23"
+      offline_strict_manifest:
+        description: "Hapus izin INTERNET dari APK (rekomendasi: true untuk 100% offline)"
+        required: false
+        default: true
+        type: boolean
+  push:
+    branches:
+      - main
+
+env:
+  JAVA_VERSION: "17"
+  NODE_VERSION: "20"
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Ambil kode repository
+        uses: actions/checkout@v4
+
+      - name: Siapkan Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Siapkan Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Pasang dependensi web & build tampilan OTHELLOSIS
+        run: |
+          npm install
+          npm run build
+
+      - name: Buat folder android/ secara otomatis (Capacitor)
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Siapkan Android NDK & CMake (jika belum terpasang)
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMGR="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMGR" ]; then
+            yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+            if [ ! -d "$SDK_DIR/cmake/3.22.1" ]; then
+              "$SDKMGR" --install "cmake;3.22.1"
+            fi
+            NDK_DIR="$SDK_DIR/ndk"
+            if [ ! -d "$NDK_DIR" ] || [ -z "$(ls -A "$NDK_DIR" 2>/dev/null || true)" ]; then
+              "$SDKMGR" --install "ndk;26.3.11579264"
+            fi
+            SELECTED_NDK=$(ls -1 "$NDK_DIR" | sort -V | tail -n 1 || true)
+            echo "OTHELLOSIS_NDK_VERSION=$SELECTED_NDK" >> "$GITHUB_ENV"
+            echo "[INFO] Menggunakan NDK: $SELECTED_NDK"
+          else
+            echo "[PERINGATAN] sdkmanager tidak ditemukan; Gradle akan memilih NDK bawaan."
+          fi
+
+      - name: Unduh source asli borassi/othello-sensei & setel kBitHashMap
+        run: |
+          chmod +x scripts/setup_sensei_source.sh scripts/verify_offline_bundle.sh
+          bash scripts/setup_sensei_source.sh "${{ github.event.inputs.hash_bits || '22' }}"
+
+      - name: Konfigurasi otomatis plugin Android, CMake, lisensi & aset offline
+        env:
+          OFFLINE_STRICT_MANIFEST: ${{ github.event.inputs.offline_strict_manifest || 'true' }}
+        run: |
+          python3 scripts/configure_android.py
+          bash scripts/verify_offline_bundle.sh
+
+      - name: Rakit APK Debug (libui.so + libothellosis_jni.so)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Unggah file APK hasil rakitan
+        uses: actions/upload-artifact@v4
+        with:
+          name: OTHELLOSIS-debug-apk-${{ github.event.inputs.hash_bits || '22' }}
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
