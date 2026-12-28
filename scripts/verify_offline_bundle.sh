@@ -27,3 +27,37 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     echo "$MSG"
   } >> "$GITHUB_STEP_SUMMARY"
 fi
+echo ""
+echo "[DIAG] Memeriksa lokasi Error opening file & pemanggilan file di source engine..."
+if [ -d "native/othello-sensei/engine" ]; then
+  ERR_LOC=$(grep -rn -C 4 "Error opening" native/othello-sensei/engine/ 2>/dev/null | head -n 60 || true)
+  MAIN_LOC=$(grep -rn -E "MainInit|void Evaluate|fopen|ifstream|open\(|thor|book|canonicalizer|pattern_evaluator|saved_games|xot" native/othello-sensei/engine/main/ 2>/dev/null | head -n 80 || true)
+  UTILS_LOC=$(grep -rn -E "fopen|ifstream|std::filesystem|errno|strerror" native/othello-sensei/engine/ 2>/dev/null | head -n 50 || true)
+else
+  ERR_LOC="(Folder native/othello-sensei/engine tidak ditemukan)"
+  MAIN_LOC="(Folder native/othello-sensei/engine/main tidak ditemukan)"
+  UTILS_LOC="(Folder native/othello-sensei/engine tidak ditemukan)"
+fi
+
+echo "=== LOKASI Error opening ==="
+if [ -n "$ERR_LOC" ]; then echo "$ERR_LOC"; else echo "(Tidak ditemukan)"; fi
+
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  {
+    echo ""
+    echo "### Diagnostik File Engine & Aset"
+    echo '```'
+    echo "=== ISI assets/sensei ==="
+    if [ -n "$LISTING" ]; then echo "$LISTING"; else echo "(Kosong)"; fi
+    echo ""
+    echo "=== LOKASI Error opening ==="
+    if [ -n "$ERR_LOC" ]; then echo "$ERR_LOC"; else echo "(Tidak ditemukan)"; fi
+    echo ""
+    echo "=== BUKA FILE DI engine/main ==="
+    if [ -n "$MAIN_LOC" ]; then echo "$MAIN_LOC"; else echo "(Tidak ditemukan)"; fi
+    echo ""
+    echo "=== BUKA FILE DI engine/ (ringkasan) ==="
+    if [ -n "$UTILS_LOC" ]; then echo "$UTILS_LOC"; else echo "(Tidak ditemukan)"; fi
+    echo '```'
+  } >> "$GITHUB_STEP_SUMMARY"
+fi
