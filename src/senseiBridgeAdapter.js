@@ -33,6 +33,19 @@ function parseJsonSafe(raw, fallback) {
   }
 }
 
+function addListenerSafe(eventName, cb) {
+  var p = getNativePlugin();
+  if (!p || typeof p.addListener !== "function") {
+    return Promise.resolve(null);
+  }
+  try {
+    return Promise.resolve(p.addListener(eventName, cb));
+  } catch (err) {
+    console.warn("OTHELLOSIS listener error (" + eventName + "):", err);
+    return Promise.resolve(null);
+  }
+}
+
 export function createSenseiBridgeAdapter() {
   return {
     isNativeAvailable: function () {
@@ -200,20 +213,16 @@ export function createSenseiBridgeAdapter() {
     },
 
     onSetBoard: function (cb) {
-      var p = getNativePlugin();
-      return p ? p.addListener("onSetBoard", cb) : Promise.resolve(null);
+      return addListenerSafe("onSetBoard", cb);
     },
     onUpdateAnnotations: function (cb) {
-      var p = getNativePlugin();
-      return p ? p.addListener("onUpdateAnnotations", cb) : Promise.resolve(null);
+      return addListenerSafe("onUpdateAnnotations", cb);
     },
     onUpdateTimers: function (cb) {
-      var p = getNativePlugin();
-      return p ? p.addListener("onUpdateTimers", cb) : Promise.resolve(null);
+      return addListenerSafe("onUpdateTimers", cb);
     },
     onEngineMessage: function (cb) {
-      var p = getNativePlugin();
-      return p ? p.addListener("onEngineMessage", cb) : Promise.resolve(null);
+      return addListenerSafe("onEngineMessage", cb);
     }
   };
 }
