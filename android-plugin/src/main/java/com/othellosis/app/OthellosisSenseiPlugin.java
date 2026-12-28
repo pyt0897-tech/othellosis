@@ -8,6 +8,7 @@ import android.net.NetworkCapabilities;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Debug;
+import android.content.pm.PackageInfo;
 import android.os.PowerManager;
 
 import com.getcapacitor.JSArray;
@@ -21,10 +22,12 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -55,6 +58,10 @@ public class OthellosisSenseiPlugin extends Plugin {
     private volatile int lastThreadId = 0;
     private volatile String currentEvalsFile = "";
     private volatile String currentBookFile = "";
+    private volatile String currentThorFile = "";
+    private volatile String currentSavedDir = "";
+    private volatile String currentXotDir = "";
+    private volatile String lastAssetSummary = "";
 
     // --- 29 deklarasi JNI (cocok 1-1 dengan native/othellosis_jni.cpp) ---
     private native String nativeGetConstants();
@@ -175,11 +182,64 @@ public class OthellosisSenseiPlugin extends Plugin {
         notifyListeners("onEngineMessage", payload);
     }
 
-    // --- Salin aset offline APK assets/sensei/ ke internal storage ---
-    private void copyAssetTreeIfMissing(String assetSubPath, File target) throws IOException {
+    // --- Salin aset offline APK assets/sensei/ ke internal storage (otomatis segar saat APK baru dipasang) ---
+    private long readLongFile(File file) {
+        if (file == null || !file.exists() || file.length() == 0L) return -1L;
+        FileInputStream in = null;
+        try {
+            in = new FileInputStream(file);
+            byte[] buf = new byte[64];
+            int n = in.read(buf);
+            if (n <= 0) return -1L;
+            return Long.parseLong(new String(buf, 0, n, StandardCharsets.UTF_8).trim());
+        } catch (Exception ignored) {
+            return -1L;
+        } finally {
+            if (in != null) {
+                try { in.close(); } catch (IOException ignored) {}
+            }
+        }
+    }
+
+    private void writeLongFile(File file, long value) {
+        FileOutputStream out = null;
+        try {
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            out = new FileOutputStream(file);
+            out.write(String.valueOf(value).getBytes(StandardCharsets.UTF_8));
+        } catch (Exception ignored) {
+        } finally {
+            if (out != null) {
+                try { out.close(); } catch (IOException ignored) {}
+            }
+        }
+    }
+
+    private void syncBundledAssets(File baseDir) throws IOException {
+        long apkTime = 0L;
+        try {
+            PackageInfo pi = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+            apkTime = pi.lastUpdateTime;
+        } catch (Exception ignored) {
+            apkTime = 0L;
+        }
+        File stampFile = new File(baseDir, ".apk_update_time");
+        boolean forceOverwrite = (apkTime > 0L && readLongFile(stampFile) != apkTime);
+
+        String[] bundled = getContext().getAssets().list("sensei");
+        if (bundled != null && bundled.length > 0) {
+            copyAssetTree("sensei", baseDir, forceOverwrite);
+        }
+        if (apkTime > 0L && forceOverwrite) {
+            writeLongFile(stampFile, apkTime);
+        }
+    }
+
+    private void copyAssetTree(String assetSubPath, File target, boolean forceOverwrite) throws IOException {
         String[] children = getContext().getAssets().list(assetSubPath);
         if (children == null || children.length == 0) {
-            if (!target.exists() || target.length() == 0L) {
+            if (forceOverwrite || !target.exists() || target.length() == 0L) {
                 File parent = target.getParentFile();
                 if (parent != null && !parent.exists()) {
                     parent.mkdirs();
@@ -203,8 +263,48 @@ public class OthellosisSenseiPlugin extends Plugin {
             target.mkdirs();
         }
         for (String name : children) {
-            copyAssetTreeIfMissing(assetSubPath + "/" + name, new File(target, name));
+            copyAssetTree(assetSubPath + "/" + name, new File(target, name), forceOverwrite);
         }
+    }
+
+    private String summarizeDir(File dir) {
+        File[] items = dir.listFiles();
+        if (items == null || items.length == 0) return "(kosong)";
+        StringBuilder sb = new StringBuilder();
+        int shown = 0;
+        for (File f : items) {
+            if (f.getName().startsWith(".")) continue;
+            if (shown >= 12) {
+                sb.append(", ...");
+                break;
+            }
+            if (shown > 0) sb.append(", ");
+            if (f.isDirectory()) {
+                File[] sub = f.listFiles();
+                int cnt = sub != null ? sub.length : 0;
+                sb.append(f.getName()).append("/(").append(cnt).append(" file)");
+            } else {
+                sb.append(f.getName()).append("(").append(f.length()).append("B)");
+            }
+            shown++;
+        }
+        return sb.length() == 0 ? "(kosong)" : sb.toString();
+    }
+
+    private String buildDiagInfo() {
+        String evalInfo;
+        if (currentEvalsFile.isEmpty()) {
+            evalInfo = "(kosong)";
+        } else {
+            File ef = new File(currentEvalsFile);
+            evalInfo = currentEvalsFile + " (ada=" + ef.exists() + ", ukuran=" + ef.length() + "B)";
+        }
+        return " | [DIAG] evals=" + evalInfo
+            + " | book=" + (currentBookFile.isEmpty() ? "(kosong)" : currentBookFile)
+            + " | thor=" + (currentThorFile.isEmpty() ? "(nonaktif)" : currentThorFile)
+            + " | saved=" + currentSavedDir
+            + " | xot=" + currentXotDir
+            + " | isi=" + lastAssetSummary;
     }
 
     private File findFirstDataFile(File dir, String keyword, boolean isBook) {
@@ -245,6 +345,10 @@ public class OthellosisSenseiPlugin extends Plugin {
     }
 
     private void runBool(PluginCall call, Callable<Boolean> action) {
+        runBool(call, action, false);
+    }
+
+    private void runBool(PluginCall call, Callable<Boolean> action, boolean includeDiag) {
         if (!checkNative(call)) return;
         engineExecutor.execute(() -> {
             try {
@@ -253,10 +357,14 @@ public class OthellosisSenseiPlugin extends Plugin {
                     call.resolve(new JSObject().put("ok", true));
                 } else {
                     String err = nativeGetLastError();
-                    call.reject(err != null && !err.isEmpty() ? err : "Operasi engine mengembalikan false.");
+                    String msg = (err != null && !err.isEmpty()) ? err : "Operasi engine mengembalikan false.";
+                    if (includeDiag) msg += buildDiagInfo();
+                    call.reject(msg);
                 }
             } catch (Exception e) {
-                call.reject("Error engine: " + e.getMessage());
+                String msg = "Error engine: " + e.getMessage();
+                if (includeDiag) msg += buildDiagInfo();
+                call.reject(msg);
             }
         });
     }
@@ -272,6 +380,10 @@ public class OthellosisSenseiPlugin extends Plugin {
         ret.put("lastThreadId", lastThreadId);
         ret.put("evalsFile", currentEvalsFile);
         ret.put("bookFile", currentBookFile);
+        ret.put("thorFile", currentThorFile);
+        ret.put("savedDir", currentSavedDir);
+        ret.put("xotDir", currentXotDir);
+        ret.put("assetSummary", lastAssetSummary);
         JSArray abis = new JSArray();
         for (String abi : Build.SUPPORTED_ABIS) {
             abis.put(abi);
@@ -289,10 +401,7 @@ public class OthellosisSenseiPlugin extends Plugin {
                 File baseDir = new File(getContext().getFilesDir(), "sensei");
                 if (!baseDir.exists()) baseDir.mkdirs();
 
-                String[] bundled = getContext().getAssets().list("sensei");
-                if (bundled != null && bundled.length > 0) {
-                    copyAssetTreeIfMissing("sensei", baseDir);
-                }
+                syncBundledAssets(baseDir);
 
                 File savedDir = new File(baseDir, "saved");
                 File xotDir = new File(baseDir, "xot");
@@ -313,22 +422,34 @@ public class OthellosisSenseiPlugin extends Plugin {
 
                 String evalsPath = (evalsFile != null && evalsFile.exists()) ? evalsFile.getAbsolutePath() : "";
                 String bookPath = (bookFile != null && bookFile.exists()) ? bookFile.getAbsolutePath() : "";
-                String thorPath = hasNonEmptyFile(thorDir) ? thorDir.getAbsolutePath() : "";
+                // WTHOR dinonaktifkan sementara untuk mengisolasi error Evaluate (code: 2)
+                String thorPath = "";
+                String savedPath = savedDir.getAbsolutePath().endsWith("/")
+                    ? savedDir.getAbsolutePath()
+                    : savedDir.getAbsolutePath() + "/";
+                String xotPath = xotDir.getAbsolutePath().endsWith("/")
+                    ? xotDir.getAbsolutePath()
+                    : xotDir.getAbsolutePath() + "/";
+
+                currentEvalsFile = evalsPath;
+                currentBookFile = bookPath;
+                currentThorFile = thorPath;
+                currentSavedDir = savedPath;
+                currentXotDir = xotPath;
+                lastAssetSummary = summarizeDir(baseDir);
 
                 if (evalsPath.isEmpty()) {
                     call.reject(
                         "File data evaluasi offline (evals) belum ditemukan di folder assets/sensei/ pada APK. "
                         + "Taruh file evals asli dari borassi/othello-sensei ke folder assets-offline/ di GitHub lalu jalankan ulang Actions."
+                        + buildDiagInfo()
                     );
                     return;
                 }
 
-                currentEvalsFile = evalsPath;
-                currentBookFile = bookPath;
-
-                boolean ok = nativeInit(evalsPath, bookPath, thorPath, savedDir.getAbsolutePath(), xotDir.getAbsolutePath());
+                boolean ok = nativeInit(evalsPath, bookPath, thorPath, savedPath, xotPath);
                 if (!ok) {
-                    call.reject("Gagal inisialisasi Othello Sensei: " + nativeGetLastError());
+                    call.reject("Gagal inisialisasi Othello Sensei: " + nativeGetLastError() + buildDiagInfo());
                     return;
                 }
 
@@ -382,7 +503,8 @@ public class OthellosisSenseiPlugin extends Plugin {
         int nThreads = Math.max(1, Math.min(4, call.getInt("nThreads", 2)));
         double delta = call.getDouble("delta", 6.0);
         boolean approx = Boolean.TRUE.equals(call.getBoolean("approx", false));
-        boolean useBook = Boolean.TRUE.equals(call.getBoolean("useBook", !currentBookFile.isEmpty()));
+        boolean useBook = Boolean.TRUE.equals(call.getBoolean("useBook", !currentBookFile.isEmpty()))
+            && !currentBookFile.isEmpty();
         boolean reevaluate = Boolean.TRUE.equals(call.getBoolean("reevaluateDuringAnalysis", false));
         int thorMaxGames = call.getInt("thorMaxGames", 0);
         int thorStartYear = call.getInt("thorStartYear", 0);
@@ -404,8 +526,8 @@ public class OthellosisSenseiPlugin extends Plugin {
     @PluginMethod public void undo(PluginCall call) { runBool(call, this::nativeUndo); }
     @PluginMethod public void redo(PluginCall call) { runBool(call, this::nativeRedo); }
     @PluginMethod public void toLastImportantNode(PluginCall call) { runBool(call, this::nativeToLastImportantNode); }
-    @PluginMethod public void evaluate(PluginCall call) { runBool(call, this::nativeEvaluate); }
-    @PluginMethod public void analyze(PluginCall call) { runBool(call, this::nativeAnalyze); }
+    @PluginMethod public void evaluate(PluginCall call) { runBool(call, this::nativeEvaluate, true); }
+    @PluginMethod public void analyze(PluginCall call) { runBool(call, this::nativeAnalyze, true); }
     @PluginMethod public void resetAnalyzedGame(PluginCall call) { runBool(call, this::nativeResetAnalyzedGame); }
     @PluginMethod public void invertTurn(PluginCall call) { runBool(call, this::nativeInvertTurn); }
 
