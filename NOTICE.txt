@@ -1,0 +1,19 @@
+OTHELLOSIS — Third-Party License Notice
+
+Aplikasi ini menggunakan komponen engine Othello Sensei sebagai modul terpisah:
+- Proyek Asli: Othello Sensei (https://github.com/borassi/othello-sensei)
+- Hak Cipta: Copyright 2023-2026 Michele Borassi
+- Lisensi: Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0)
+
+Perubahan/integrasi yang dilakukan oleh proyek OTHELLOSIS:
+- Jembatan Android JNI (native/othellosis_jni.cpp & native/CMakeLists.txt)
+  yang memanggil API C publik pada engine/main/ui.h dan engine/main/bindings.h.
+- Plugin Capacitor Android (Java murni) dan penyimpanan lokal SQLite offline
+  di android-plugin/src/main/java/com/othellosis/app/.
+- Penyesuaian opsional kBitHashMap Android pada engine/utils/constants.h
+  melalui scripts/setup_sensei_source.sh untuk menjaga batas RAM perangkat.
+- Antarmuka pengguna dan nama merek aplikasi sepenuhnya menggunakan nama OTHELLOSIS
+  dan bukan rilis resmi Othello Sensei.
+
+Catatan: File LICENSE asli dari borassi/othello-sensei disalin otomatis sebagai
+SENSEI_APACHE_LICENSE.txt saat build APK melalui GitHub Actions.
